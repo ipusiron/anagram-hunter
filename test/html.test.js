@@ -1,10 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import vm from 'node:vm';
 
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const read = (f) => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 const SCRIPTS = ['script.js', 'js/tabs.js', 'js/theme.js', 'js/theme-init.js', 'js/file-check.js', 'js/params.js'];
+
+test('検索条件の編集時はそのタブの結果だけ破棄し、待機中の探索も取り消す', () => {
+  const source = read('script.js');
+  const fn = name => source.match(new RegExp('^function ' + name + '\\([\\s\\S]*?^}', 'm'))[0];
+  const state = { single: {}, pair: {}, phrase: {} };
+  const events = {};
+  const nodes = {};
+  const $ = id => nodes[id] ??= {
+    addEventListener(type, cb) { events[id + ':' + type] = cb; },
+    replaceChildren() { this.empty = true; }
+  };
+  let canceled;
+  vm.runInNewContext([fn('clearResults'), fn('bindEvents'), 'bindEvents();'].join('\n'), {
+    $, state, SINGLE: {}, PAIR: {}, PHRASE: { tbody: 'phrases' }, setStatus() {}, renderSingle() {},
+    pendingPhrase: 123, clearTimeout(id) { canceled = id; }
+  });
+  events['#formSingle:input']();
+  assert.equal(state.single, null);
+  assert.ok(state.pair && state.phrase);
+  assert.equal(canceled, undefined);
+  events['#formPhrase:input']();
+  assert.equal(canceled, 123);
+  assert.equal(state.phrase, null);
+  assert.equal(nodes.phrases.empty, true);
+  assert.equal(nodes['#runPhraseBtn'].disabled, false);
+});
 
 test('CSP: インラインのスクリプト・スタイルを許さず、外部への送信先を持たない', () => {
   const m = html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/);

@@ -233,8 +233,14 @@ const PHRASE = {
   summary: '#summaryPhrase', stale: '#stalePhrase', info: '#resultInfoPhrase', tbody: '#resultTablePhrase tbody'
 };
 const state = { single: null, pair: null, phrase: null };
+let pendingPhrase;
 
 function clearResults(ids, key) {
+  if (key === 'phrase') {
+    clearTimeout(pendingPhrase);
+    $('#runPhraseBtn').disabled = false;
+    $('#truncatedPhrase').hidden = true;
+  }
   state[key] = null;
   $(ids.tbody).replaceChildren();
   $(ids.summary).textContent = '';
@@ -370,13 +376,12 @@ function runPhrase() {
   const form = readForm(PHRASE);
   if (form.error) {
     clearResults(PHRASE, 'phrase');
-    $('#truncatedPhrase').hidden = true;
     return setStatus(status, form.error, true);
   }
   setStatus(status, t('phrase.searching'));
   $('#runPhraseBtn').disabled = true;
   // 「探索中」を画面に出してから探す（長い入力では数秒かかることがある）
-  setTimeout(() => {
+  pendingPhrase = setTimeout(() => {
     try {
       const r = findPhrases(index, form.letters, form.filters, {
         maxWords: Number($('#maxWordsPhrase').value), include: readWordList('#includePhrase'), exclude: readWordList('#excludePhrase'),
@@ -384,7 +389,6 @@ function runPhrase() {
       });
       if (!r.ok) {
         clearResults(PHRASE, 'phrase');
-        $('#truncatedPhrase').hidden = true;
         return setStatus(status, t(`phrase.${r.error}`, r), true);
       }
       const summary = ['result.phraseSummary', {
@@ -592,6 +596,13 @@ function exportRecords(records, base, format, status) {
 
 // ===== Events =====
 function bindEvents() {
+  // 入力と違う結果を表示・保存しない。部分一致の表示切替は検索条件に含めない。
+  for (const [form, ids, key] of [['#formSingle', SINGLE, 'single'], ['#formTwoWord', PAIR, 'pair'], ['#formPhrase', PHRASE, 'phrase']]) {
+    $(form).addEventListener('input', () => {
+      setStatus($(ids.status), '');
+      clearResults(ids, key);
+    });
+  }
   $('#formSingle').addEventListener('submit', (e) => {
     e.preventDefault();
     runSingle();
@@ -627,7 +638,6 @@ function bindEvents() {
     $('#lettersPhrase').value = '';
     setStatus($(PHRASE.status), '');
     clearResults(PHRASE, 'phrase');
-    $('#truncatedPhrase').hidden = true;
     $('#lettersPhrase').focus();
   });
   $('#exportCsvPhraseBtn').addEventListener('click', () => exportRecords(phraseRecords(), 'phrase_anagram_results', 'csv', PHRASE.status));
@@ -637,11 +647,15 @@ function bindEvents() {
     e.preventDefault();
     startBuilder();
   });
-  $('#clearBuilderBtn').addEventListener('click', () => {
-    $('#lettersBuilder').value = '';
+  function clearBuilder() {
     setStatus($('#statusBuilder'), '');
     Object.assign(builder, { letters: '', chosen: [] });
     renderBuilder();
+  }
+  $('#formBuilder').addEventListener('input', clearBuilder);
+  $('#clearBuilderBtn').addEventListener('click', () => {
+    $('#lettersBuilder').value = '';
+    clearBuilder();
     $('#lettersBuilder').focus();
   });
   $('#resultTableBuilder').addEventListener('click', (e) => {
@@ -663,13 +677,18 @@ function bindEvents() {
     e.preventDefault();
     runCompare();
   });
+  function clearCompare() {
+    setStatus($('#statusCompare'), '');
+    $('#compareVerdict').textContent = '';
+    $('#compareVerdict').classList.remove('ok');
+    $('#compareDetail').textContent = '';
+    $('#resultTableCompare tbody').replaceChildren();
+  }
+  $('#formCompare').addEventListener('input', clearCompare);
   $('#clearCompareBtn').addEventListener('click', () => {
     $('#compareA').value = '';
     $('#compareB').value = '';
-    setStatus($('#statusCompare'), '');
-    $('#compareVerdict').textContent = '';
-    $('#compareDetail').textContent = '';
-    $('#resultTableCompare tbody').replaceChildren();
+    clearCompare();
     $('#compareA').focus();
   });
 
